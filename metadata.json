@@ -1,0 +1,6 @@
+{
+  "name": "WinterShield",
+  "description": "GenAI-powered urban air quality community action hub helping families navigate winter smog with low-emission daily routines, indoor air hacks, and direct impact calculations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
