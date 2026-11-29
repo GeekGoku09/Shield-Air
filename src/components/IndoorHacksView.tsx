@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { GENERATED_IMAGES } from '../data/impactModel';
+import { calculateRoomAch } from '../lib/airQualityUtils';
 
 export const IndoorHacksView: React.FC = () => {
   const [roomSqFt, setRoomSqFt] = useState(240);
@@ -9,10 +10,11 @@ export const IndoorHacksView: React.FC = () => {
   const [sanctuaryImgFailed, setSanctuaryImgFailed] = useState(false);
   const [diyImgFailed, setDiyImgFailed] = useState(false);
 
-  const volumeCubicFt = roomSqFt * ceilingFt;
-  const airChangesPerHour =
-    volumeCubicFt > 0 ? Number(((purifierCadr * 60) / volumeCubicFt).toFixed(1)) : 0;
-  const meetsSevereTarget = airChangesPerHour >= 4.5;
+  const { volumeCubicFt, airChangesPerHour, meetsSevereTarget } = calculateRoomAch(
+    roomSqFt,
+    ceilingFt,
+    purifierCadr
+  );
 
   return (
     <div className="mx-auto max-w-[1280px] px-5 py-8 sm:px-8">

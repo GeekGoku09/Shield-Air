@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Plus, Search, Users, X } from 'lucide-react';
 import type { AqiTier, CommunityRoutine, RoutineCategory } from '../types';
 
@@ -63,6 +63,17 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
   const [whyItWorks, setWhyItWorks] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!composerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setComposerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [composerOpen]);
 
   const collectiveMetrics = useMemo(() => {
     const totalAdoptions = routines.reduce((sum, r) => sum + r.adoptions, 0);
@@ -200,13 +211,18 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
 
       {/* Hub Toolbar: Filter Tabs, Search, Sort, Share CTA */}
       <div className="mt-7 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#121922] p-1 border border-slate-200/10">
+        <div
+          role="group"
+          aria-label="Filter community routines by category"
+          className="flex flex-wrap items-center gap-1 rounded-lg bg-[#121922] p-1 border border-slate-200/10"
+        >
           {CATEGORIES.map((cat) => {
             const active = selectedCategory === cat;
             return (
               <button
                 key={cat}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setSelectedCategory(cat)}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
@@ -223,7 +239,11 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-[210px] flex-1 sm:flex-initial">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
+            <label htmlFor="community-search-input" className="sr-only">
+              Filter community routines by city, hack, or neighborhood
+            </label>
             <input
+              id="community-search-input"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -429,10 +449,14 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
               )}
 
               <div>
-                <label className="block text-xs font-medium text-[#CBD5E1]">Routine Title</label>
+                <label htmlFor="share-title" className="block text-xs font-medium text-[#CBD5E1]">
+                  Routine Title
+                </label>
                 <input
+                  id="share-title"
                   type="text"
                   required
+                  maxLength={120}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g., Evening Draft-Seal & Induction Dinner Routine"
@@ -442,9 +466,13 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="block text-xs font-medium text-[#CBD5E1]">Your Name</label>
+                  <label htmlFor="share-author" className="block text-xs font-medium text-[#CBD5E1]">
+                    Your Name
+                  </label>
                   <input
+                    id="share-author"
                     type="text"
+                    maxLength={60}
                     value={authorName}
                     onChange={(e) => setAuthorName(e.target.value)}
                     placeholder="e.g., Samira K."
@@ -452,9 +480,13 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#CBD5E1]">Neighborhood</label>
+                  <label htmlFor="share-neighborhood" className="block text-xs font-medium text-[#CBD5E1]">
+                    Neighborhood
+                  </label>
                   <input
+                    id="share-neighborhood"
                     type="text"
+                    maxLength={60}
                     value={neighborhood}
                     onChange={(e) => setNeighborhood(e.target.value)}
                     placeholder="e.g., Indiranagar"
@@ -462,10 +494,14 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#CBD5E1]">City</label>
+                  <label htmlFor="share-city" className="block text-xs font-medium text-[#CBD5E1]">
+                    City
+                  </label>
                   <input
+                    id="share-city"
                     type="text"
                     required
+                    maxLength={60}
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200/15 bg-[#0B1015] px-3 py-2 text-sm text-[#EDF2F7] focus:border-[#38BDF8] focus:outline-none"
@@ -475,8 +511,11 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-medium text-[#CBD5E1]">Category</label>
+                  <label htmlFor="share-category" className="block text-xs font-medium text-[#CBD5E1]">
+                    Category
+                  </label>
                   <select
+                    id="share-category"
                     value={category}
                     onChange={(e) => setCategory(e.target.value as RoutineCategory)}
                     className="mt-1 w-full rounded-lg border border-slate-200/15 bg-[#0B1015] px-3 py-2 text-sm text-[#EDF2F7] focus:border-[#38BDF8] focus:outline-none"
@@ -488,8 +527,11 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#CBD5E1]">Best for Smog Level</label>
+                  <label htmlFor="share-smog-tier" className="block text-xs font-medium text-[#CBD5E1]">
+                    Best for Smog Level
+                  </label>
                   <select
+                    id="share-smog-tier"
                     value={smogSuitability}
                     onChange={(e) => setSmogSuitability(e.target.value as AqiTier)}
                     className="mt-1 w-full rounded-lg border border-slate-200/15 bg-[#0B1015] px-3 py-2 text-sm text-[#EDF2F7] focus:border-[#38BDF8] focus:outline-none"
@@ -503,10 +545,14 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#CBD5E1]">Summary</label>
+                <label htmlFor="share-summary" className="block text-xs font-medium text-[#CBD5E1]">
+                  Summary
+                </label>
                 <textarea
+                  id="share-summary"
                   rows={2}
                   required
+                  maxLength={400}
                   value={summary}
                   onChange={(e) => setSummary(e.target.value)}
                   placeholder="Briefly describe what this routine replaces and who it helps."
@@ -515,10 +561,11 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#CBD5E1]">
+                <label htmlFor="share-steps" className="block text-xs font-medium text-[#CBD5E1]">
                   Actionable Steps (one per line)
                 </label>
                 <textarea
+                  id="share-steps"
                   rows={3}
                   required
                   value={stepsText}
@@ -529,11 +576,13 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#CBD5E1]">
+                <label htmlFor="share-indoor-hack" className="block text-xs font-medium text-[#CBD5E1]">
                   Indoor Air Hack (optional)
                 </label>
                 <input
+                  id="share-indoor-hack"
                   type="text"
+                  maxLength={300}
                   value={indoorHack}
                   onChange={(e) => setIndoorHack(e.target.value)}
                   placeholder="e.g., Damp-mop entryway floors instead of dry sweeping"
@@ -542,11 +591,13 @@ export const CommunityHubView: React.FC<CommunityHubViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#CBD5E1]">
+                <label htmlFor="share-why" className="block text-xs font-medium text-[#CBD5E1]">
                   Direct Impact Explanation (optional)
                 </label>
                 <input
+                  id="share-why"
                   type="text"
+                  maxLength={400}
                   value={whyItWorks}
                   onChange={(e) => setWhyItWorks(e.target.value)}
                   placeholder="e.g., Stops indoor NO2 spikes and keeps bedroom PM2.5 below 15 ug/m3"

@@ -4,6 +4,13 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import {
+  aggregateOpenMeteoHistory,
+  classifyAqiTier,
+  determinePrimaryPollutant,
+  isSafeHttpUrl,
+  sanitizeText,
+} from "./src/lib/airQualityUtils.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,6 +18,35 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(__dirname, "data");
 const ROUTINES_FILE = path.join(DATA_DIR, "community-routines.json");
+const AQI_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_AQI_CACHE_ENTRIES = 50;
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_MAX_REQUESTS = 45;
+
+interface CachedAirEntry {
+  expiresAt: number;
+  report: Record<string, unknown>;
+}
+
+const airQualityCache = new Map<string, CachedAirEntry>();
+const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(clientIp: string): boolean {
+  const now = Date.now();
+  const existing = rateLimitBuckets.get(clientIp);
+  if (!existing || existing.resetAt <= now) {
+    if (rateLimitBuckets.size > 500) {
+      rateLimitBuckets.clear();
+    }
+    rateLimitBuckets.set(clientIp, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+  if (existing.count >= RATE_LIMIT_MAX_REQUESTS) {
+    return false;
+  }
+  existing.count += 1;
+  return true;
+}
 
 interface GroundingSource {
   title: string;
@@ -281,7 +317,31 @@ function formatGeminiError(err: unknown): { status: number; code: string; messag
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: "1mb" }));
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "256kb" }));
+
+  // Defensive response headers (preserving iframe preview compatibility)
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    next();
+  });
+
+  // Rate limit mutating & AI-backed API endpoints
+  app.use("/api", (req, res, next) => {
+    if (req.method === "POST") {
+      const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+      if (!checkRateLimit(clientIp)) {
+        res.status(429).json({
+          error: "Too many requests in a short window. Please pause briefly before trying again.",
+          code: "RATE_LIMITED",
+        });
+        return;
+      }
+    }
+    next();
+  });
 
   ensureStore();
 
@@ -296,18 +356,21 @@ async function startServer() {
 
   app.post("/api/community/routines", (req, res) => {
     const body = req.body ?? {};
-    const title = String(body.title ?? "").trim();
-    const authorName = String(body.authorName ?? "").trim() || "Community Member";
-    const neighborhood = String(body.neighborhood ?? "").trim() || "Local District";
-    const city = String(body.city ?? "").trim();
-    const category = String(body.category ?? "").trim();
-    const smogSuitability = String(body.smogSuitability ?? "Unhealthy").trim();
-    const summary = String(body.summary ?? "").trim();
-    const indoorHack = String(body.indoorHack ?? "").trim();
-    const sustainableSwap = String(body.sustainableSwap ?? "").trim();
-    const whyItWorks = String(body.whyItWorks ?? "").trim();
+    const title = sanitizeText(body.title, 120);
+    const authorName = sanitizeText(body.authorName, 60) || "Community Member";
+    const neighborhood = sanitizeText(body.neighborhood, 60) || "Local District";
+    const city = sanitizeText(body.city, 60);
+    const category = sanitizeText(body.category, 40);
+    const smogSuitability = sanitizeText(body.smogSuitability, 20) || "Unhealthy";
+    const summary = sanitizeText(body.summary, 400);
+    const indoorHack = sanitizeText(body.indoorHack, 300);
+    const sustainableSwap = sanitizeText(body.sustainableSwap, 300);
+    const whyItWorks = sanitizeText(body.whyItWorks, 400);
     const steps: string[] = Array.isArray(body.steps)
-      ? body.steps.map((s: unknown) => String(s).trim()).filter(Boolean)
+      ? body.steps
+          .map((s: unknown) => sanitizeText(s, 220))
+          .filter(Boolean)
+          .slice(0, 6)
       : [];
 
     const validCategories = [
@@ -338,7 +401,7 @@ async function startServer() {
         ? smogSuitability
         : "Unhealthy") as CommunityRoutineRecord["smogSuitability"],
       summary,
-      steps: steps.slice(0, 6),
+      steps,
       indoorHack: indoorHack || "Keep doors sealed during peak traffic hours and run indoor HEPA filtration.",
       sustainableSwap: sustainableSwap || "Replaces high-emission winter errands with consolidated low-carbon habits.",
       whyItWorks:
@@ -357,7 +420,11 @@ async function startServer() {
   });
 
   app.post("/api/community/adopt/:id", (req, res) => {
-    const { id } = req.params;
+    const id = sanitizeText(req.params.id, 80);
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(id)) {
+      res.status(400).json({ error: "Invalid community routine identifier." });
+      return;
+    }
     const routines = ensureStore();
     const idx = routines.findIndex((r) => r.id === id);
     if (idx === -1) {
@@ -373,9 +440,17 @@ async function startServer() {
   });
 
   app.post("/api/air-quality", async (req, res) => {
-    const city = String(req.body?.city ?? "").trim();
+    const city = sanitizeText(req.body?.city, 80);
+    const forceRefresh = Boolean(req.body?.forceRefresh);
     if (!city || city.length < 2) {
       res.status(400).json({ error: "Please enter a valid city name." });
+      return;
+    }
+
+    const cacheKey = city.toLowerCase();
+    const cached = airQualityCache.get(cacheKey);
+    if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+      res.json({ report: cached.report, cached: true });
       return;
     }
 
@@ -441,99 +516,17 @@ async function startServer() {
       const currentPm10 = Math.max(0, Number((Number(aqData.current?.pm10 ?? 0)).toFixed(1)));
       const currentNo2 = Math.max(0, Number((Number(aqData.current?.nitrogen_dioxide ?? 0)).toFixed(1)));
 
-      const aqiTier: "Good" | "Moderate" | "Sensitive" | "Unhealthy" | "Severe" =
-        currentAqi <= 50
-          ? "Good"
-          : currentAqi <= 100
-          ? "Moderate"
-          : currentAqi <= 150
-          ? "Sensitive"
-          : currentAqi <= 200
-          ? "Unhealthy"
-          : "Severe";
+      const aqiTier = classifyAqiTier(currentAqi);
+      const primaryPollutant = determinePrimaryPollutant(currentPm25, currentPm10, currentNo2);
 
-      const ratios = [
-        { name: "PM2.5", score: currentPm25 / 15 },
-        { name: "PM10", score: currentPm10 / 45 },
-        { name: "NO2", score: currentNo2 / 25 },
-      ].sort((a, b) => b.score - a.score);
-      const primaryPollutant = ratios[0]?.name || "PM2.5";
-
-      // Aggregate real hourly history into 7 daily points ending at current date
-      const times = aqData.hourly?.time ?? [];
-      const hourlyAqi = aqData.hourly?.us_aqi ?? [];
-      const hourlyPm = aqData.hourly?.pm2_5 ?? [];
-      const currentIsoTime = aqData.current?.time ?? "";
-      const currentDateKey = currentIsoTime ? currentIsoTime.slice(0, 10) : "";
-
-      const dailyMap = new Map<string, { aqis: number[]; pms: number[] }>();
-      const daytimeHourlyPm = new Map<number, number[]>();
-
-      for (let i = 0; i < times.length; i++) {
-        const t = times[i];
-        if (!t) continue;
-        // Skip future forecast hours beyond current timestamp
-        if (currentIsoTime && t > currentIsoTime) continue;
-
-        const dateKey = t.slice(0, 10);
-        const hourNum = Number(t.slice(11, 13));
-        const aVal = hourlyAqi[i];
-        const pVal = hourlyPm[i];
-
-        if (typeof aVal === "number" && Number.isFinite(aVal) && typeof pVal === "number" && Number.isFinite(pVal)) {
-          const entry = dailyMap.get(dateKey) ?? { aqis: [], pms: [] };
-          entry.aqis.push(aVal);
-          entry.pms.push(pVal);
-          dailyMap.set(dateKey, entry);
-
-          if (hourNum >= 10 && hourNum <= 16) {
-            const arr = daytimeHourlyPm.get(hourNum) ?? [];
-            arr.push(pVal);
-            daytimeHourlyPm.set(hourNum, arr);
-          }
-        }
-      }
-
-      const sortedDays = Array.from(dailyMap.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
-        .slice(-7);
-
-      const history7d = sortedDays.map(([dateKey, vals], idx) => {
-        const isLast = idx === sortedDays.length - 1 || dateKey === currentDateKey;
-        const avgAqi = Math.round(vals.aqis.reduce((s, v) => s + v, 0) / vals.aqis.length);
-        const avgPm = Number((vals.pms.reduce((s, v) => s + v, 0) / vals.pms.length).toFixed(1));
-        const dt = new Date(`${dateKey}T12:00:00Z`);
-        const formatted = dt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-        return {
-          dayLabel: isLast ? "Today" : formatted,
-          aqi: isLast ? currentAqi : avgAqi,
-          pm25UgM3: isLast ? currentPm25 : avgPm,
-        };
-      });
-
-      // Compute cleanest 2-hour daytime airing window from real diurnal curve
-      let bestStartHour = 13;
-      let lowestTwoHourPm = Number.POSITIVE_INFINITY;
-      for (let h = 10; h <= 15; h++) {
-        const h1 = daytimeHourlyPm.get(h) ?? [];
-        const h2 = daytimeHourlyPm.get(h + 1) ?? [];
-        if (h1.length > 0 && h2.length > 0) {
-          const avg =
-            (h1.reduce((s, v) => s + v, 0) / h1.length +
-              h2.reduce((s, v) => s + v, 0) / h2.length) /
-            2;
-          if (avg < lowestTwoHourPm) {
-            lowestTwoHourPm = avg;
-            bestStartHour = h;
-          }
-        }
-      }
-      const fmtHour = (hr: number) => {
-        const suffix = hr >= 12 ? "PM" : "AM";
-        const h12 = hr % 12 === 0 ? 12 : hr % 12;
-        return `${h12}:00 ${suffix}`;
-      };
-      const bestVentilationWindow = `${fmtHour(bestStartHour)} – ${fmtHour(bestStartHour + 2)}`;
+      const { history7d, bestVentilationWindow } = aggregateOpenMeteoHistory(
+        aqData.hourly?.time ?? [],
+        aqData.hourly?.us_aqi ?? [],
+        aqData.hourly?.pm2_5 ?? [],
+        aqData.current?.time ?? "",
+        currentAqi,
+        currentPm25
+      );
 
       const regionLabel = [chosenGeo.admin1, chosenGeo.country].filter(Boolean).join(", ");
 
@@ -560,10 +553,10 @@ async function startServer() {
       for (const chunk of rawChunks) {
         const uri = chunk.web?.uri;
         const title = chunk.web?.title;
-        if (uri && !seenUrls.has(uri)) {
+        if (uri && isSafeHttpUrl(uri) && !seenUrls.has(uri)) {
           seenUrls.add(uri);
           groundingSources.push({
-            title: title || uri,
+            title: sanitizeText(title || uri, 120),
             url: uri,
           });
         }
@@ -603,31 +596,36 @@ ${groundedNotes}`,
       });
 
       const narrative = JSON.parse((narrativeResponse.text ?? "{}").trim());
+      const report = {
+        city: chosenGeo.name,
+        countryOrRegion: regionLabel || "India",
+        aqi: currentAqi,
+        aqiTier,
+        pm25UgM3: currentPm25,
+        pm10UgM3: currentPm10,
+        no2UgM3: currentNo2,
+        primaryPollutant,
+        inversionStatus: narrative.inversionStatus || "Winter boundary-layer conditions",
+        summary:
+          narrative.summary ||
+          `Current measurements in ${chosenGeo.name} show US AQI ${currentAqi} with PM2.5 at ${currentPm25} ug/m3.`,
+        healthAdvisory:
+          narrative.healthAdvisory ||
+          "Limit heavy outdoor exertion during morning and evening inversion hours and run indoor filtration.",
+        bestVentilationWindow,
+        fetchedAt: new Date().toISOString(),
+        dataSourceLabel: "Live Open-Meteo Telemetry + Web Search",
+        groundingSources: groundingSources.slice(0, 5),
+        history7d,
+      };
 
-      res.json({
-        report: {
-          city: chosenGeo.name,
-          countryOrRegion: regionLabel || "India",
-          aqi: currentAqi,
-          aqiTier,
-          pm25UgM3: currentPm25,
-          pm10UgM3: currentPm10,
-          no2UgM3: currentNo2,
-          primaryPollutant,
-          inversionStatus: narrative.inversionStatus || "Winter boundary-layer conditions",
-          summary:
-            narrative.summary ||
-            `Current measurements in ${chosenGeo.name} show US AQI ${currentAqi} with PM2.5 at ${currentPm25} ug/m3.`,
-          healthAdvisory:
-            narrative.healthAdvisory ||
-            "Limit heavy outdoor exertion during morning and evening inversion hours and run indoor filtration.",
-          bestVentilationWindow,
-          fetchedAt: new Date().toISOString(),
-          dataSourceLabel: "Live Open-Meteo Telemetry + Web Search",
-          groundingSources: groundingSources.slice(0, 5),
-          history7d,
-        },
-      });
+      if (airQualityCache.size >= MAX_AQI_CACHE_ENTRIES) {
+        const oldestKey = airQualityCache.keys().next().value;
+        if (oldestKey) airQualityCache.delete(oldestKey);
+      }
+      airQualityCache.set(cacheKey, { expiresAt: Date.now() + AQI_CACHE_TTL_MS, report });
+
+      res.json({ report });
     } catch (err) {
       const formatted = formatGeminiError(err);
       res.status(formatted.status).json({ error: formatted.message, code: formatted.code });

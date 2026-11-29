@@ -101,6 +101,7 @@ export const ImpactCalculatorView: React.FC<ImpactCalculatorViewProps> = ({
               min={0}
               max={20}
               value={input.carTripsReplacedPerWeek}
+              aria-valuetext={`${input.carTripsReplacedPerWeek} car trips replaced per week`}
               onChange={(e) =>
                 setInput({ ...input, carTripsReplacedPerWeek: Number(e.target.value) })
               }
@@ -127,6 +128,7 @@ export const ImpactCalculatorView: React.FC<ImpactCalculatorViewProps> = ({
               min={1}
               max={15}
               value={input.avgTripDistanceKm}
+              aria-valuetext={`${input.avgTripDistanceKm} kilometers`}
               onChange={(e) =>
                 setInput({ ...input, avgTripDistanceKm: Number(e.target.value) })
               }
@@ -149,6 +151,7 @@ export const ImpactCalculatorView: React.FC<ImpactCalculatorViewProps> = ({
               min={0}
               max={25}
               value={input.idleMinutesEliminatedPerDay}
+              aria-valuetext={`${input.idleMinutesEliminatedPerDay} minutes per day`}
               onChange={(e) =>
                 setInput({ ...input, idleMinutesEliminatedPerDay: Number(e.target.value) })
               }
@@ -171,6 +174,7 @@ export const ImpactCalculatorView: React.FC<ImpactCalculatorViewProps> = ({
               min={0}
               max={24}
               value={input.sealDraftsAndFilterHours}
+              aria-valuetext={`${input.sealDraftsAndFilterHours} hours per day`}
               onChange={(e) =>
                 setInput({ ...input, sealDraftsAndFilterHours: Number(e.target.value) })
               }

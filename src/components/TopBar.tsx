@@ -49,6 +49,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <button
                 key={item.id}
                 type="button"
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => handleNavClick(item.id)}
                 className={`relative py-1 text-sm font-medium transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] rounded ${
                   isActive
@@ -80,6 +81,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <button
             type="button"
+            aria-expanded={mobileMenuOpen}
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             className="inline-flex md:hidden items-center justify-center rounded-lg border border-slate-200/15 p-2 text-[#EDF2F7] hover:bg-[#18222E]"

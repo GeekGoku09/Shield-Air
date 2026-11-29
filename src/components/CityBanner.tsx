@@ -12,6 +12,7 @@ import {
 } from 'recharts';
 import type { AqiTier, CityAirReport, DailyAqiPoint } from '../types';
 import { GENERATED_IMAGES } from '../data/impactModel';
+import { isSafeHttpUrl } from '../lib/airQualityUtils';
 
 interface CityBannerProps {
   report: CityAirReport | null;
@@ -195,18 +196,20 @@ export const CityBanner: React.FC<CityBannerProps> = ({
             {!loading && report && report.groundingSources.length > 0 && (
               <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-200/10 pt-4 text-xs text-[#94A3B8]">
                 <span className="font-medium text-[#CBD5E1]">Data &amp; web sources:</span>
-                {report.groundingSources.map((src, idx) => (
-                  <a
-                    key={`${src.url}-${idx}`}
-                    href={src.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline max-w-[220px] truncate"
-                  >
-                    <span className="truncate">{src.title}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
-                ))}
+                {report.groundingSources
+                  .filter((src) => isSafeHttpUrl(src.url))
+                  .map((src, idx) => (
+                    <a
+                      key={`${src.url}-${idx}`}
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline max-w-[220px] truncate"
+                    >
+                      <span className="truncate">{src.title}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                    </a>
+                  ))}
               </div>
             )}
           </div>
@@ -313,7 +316,15 @@ export const CityBanner: React.FC<CityBannerProps> = ({
         {loading ? (
           <div className="mt-6 h-44 animate-pulse rounded-xl border border-slate-200/10 bg-[#121922]/90" />
         ) : trendStats && trendStats.points.length > 0 ? (
-          <div className="mt-6 rounded-xl border border-slate-200/10 bg-[#121922]/90 p-5">
+          <div
+            role="region"
+            aria-label={`7-day historical AQI trend for ${report?.city ?? 'selected city'}`}
+            className="mt-6 rounded-xl border border-slate-200/10 bg-[#121922]/90 p-5"
+          >
+            <p className="sr-only">
+              7-day AQI trend for {report?.city}: average AQI {trendStats.avgAqi}, peak AQI{' '}
+              {trendStats.peakAqi}, trajectory {trendStats.trajectory}.
+            </p>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A3B8]">
                 <span className="font-display text-sm font-semibold text-[#EDF2F7]">
@@ -338,7 +349,7 @@ export const CityBanner: React.FC<CityBannerProps> = ({
               </div>
             </div>
 
-            <div className="mt-3 h-36 w-full">
+            <div className="mt-3 h-36 w-full" aria-hidden="true">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
                   data={trendStats.points}

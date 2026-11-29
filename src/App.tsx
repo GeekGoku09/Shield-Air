@@ -257,6 +257,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0B1015] text-[#EDF2F7] flex flex-col">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#38BDF8] focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-[#0B1015]"
+      >
+        Skip to main content
+      </a>
+
       <TopBar
         activeSection={activeSection}
         onSelectSection={setActiveSection}
@@ -264,7 +271,7 @@ export default function App() {
         onFocusCitySearch={handleFocusCitySearch}
       />
 
-      <main className="flex-1">
+      <main id="main-content" className="flex-1">
         <CityBanner
           report={cityReport}
           loading={airLoading}
